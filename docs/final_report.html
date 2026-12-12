@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Top-K Product Search Results — Benchmark and Analysis Report</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    span.underline{text-decoration: underline;}
+    div.column{display: inline-block; vertical-align: top; width: 50%;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    ul.task-list{list-style: none;}
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+  <!--[if lt IE 9]>
+    <script src="//cdnjs.cloudflare.com/ajax/libs/html5shiv/3.7.3/html5shiv-printshiv.min.js"></script>
+  <![endif]-->
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Top-K Product Search Results — Benchmark and Analysis Report</h1>
+<p class="subtitle">DSA 2 Case Study · Heaps and selection algorithms</p>
+</header>
+<h1 id="summary">1. Summary</h1>
+<p>We compared three ways to return the k best products from n: <strong>full sort</strong> (baseline), a <strong>size-k min-heap</strong> (primary) and <strong>quickselect followed by sorting the k selected items</strong> (alternative). All three were implemented from scratch in Python (heap, partition and quickselect are our own code), validated against hand-worked answers and an independent oracle, and benchmarked for n up to 1,000,000 and k/n from 0.00001 to 1.</p>
+<p><strong>Main finding.</strong> For the store’s typical case (k ≪ n, e.g. a results page of 10–100 items), the size-k heap was the fastest method in every uniform-input configuration up to k/n = 0.01: 12.4× faster than full sort at n = 1,000,000, k = 10 (103.8 ms vs 1,287.9 ms), using under 1 KiB of extra memory instead of about 11 MB. Between k/n = 0.01 and 0.1 the advantage disappears, and for k/n ≥ 0.1 full sort or quickselect should be used. We also identified a real weakness of the heap (worst-first input) and of quickselect (best-first input with a naive pivot), and measured a safeguard for each.</p>
+<h1 id="experimental-setup">2. Experimental setup</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Machine</td>
+<td>Intel Xeon @ 2.10 GHz, 1 logical CPU, 3.9 GB RAM, Linux x86_64 (sandboxed VM)</td>
+</tr>
+<tr class="even">
+<td>Software</td>
+<td>CPython 3.12.3, matplotlib 3.11.2, pandas 3.0.6, hypothesis 6.170.40, pytest 9.2.0</td>
+</tr>
+<tr class="odd">
+<td>Data</td>
+<td><code>data/generate.py</code>, fixed seeds. Uniform scores U[0, 100); heavy duplicates (100 distinct values); ascending (worst-first); descending (already best-first)</td>
+</tr>
+<tr class="even">
+<td>Timing</td>
+<td><code>time.perf_counter</code>, 1 warm-up + 7 timed runs (5 for n = 10<sup>6</sup>, 3 for the adversarial run); median reported, stdev in <code>results/summary.csv</code>; garbage collector disabled while timing</td>
+</tr>
+<tr class="odd">
+<td>What is timed</td>
+<td>Algorithm only: input validation (O(n)) is switched off inside timed calls and tested separately</td>
+</tr>
+<tr class="even">
+<td>Operation counts</td>
+<td>Separate instrumented runs counting key comparisons (sort comparisons counted via <code>cmp_to_key</code>)</td>
+</tr>
+<tr class="odd">
+<td>Memory</td>
+<td>Peak auxiliary allocation measured with <code>tracemalloc</code> (input list excluded)</td>
+</tr>
+<tr class="even">
+<td>Correctness</td>
+<td>Every one of the 106 benchmark configurations was checked against <code>heapq.nlargest</code> with the same ranking rule — all passed</td>
+</tr>
+</tbody>
+</table>
+<p>Full raw data: <code>results/raw_*.csv</code>; machine record: <code>results/environment.json</code>. One command reproduces everything: <code>python run_all.py</code>.</p>
+<h1 id="correctness-evidence">3. Correctness evidence</h1>
+<p>The test suite (<code>pytest</code>, 199 tests, all passing) covers: five hand-worked examples and six boundary files with expected outputs; a property-based oracle comparison over 600 random inputs per algorithm variant (3,000 inputs in total, including many ties and k &gt; n); every case in the brief (k = 0, k = 1, k = n, k &gt; n, ties, repeated scores); invalid input (negative/non-integer k, NaN, ∞, non-numeric scores, duplicate or mixed-type ids); non-mutation of the input; adversarial orders; heap-invariant checks after every push, pop and replace; and tests that the independent checker itself catches each kind of wrong answer (I1–I4).</p>
+<h1 id="results">4. Results</h1>
+<h2 id="scaling-with-n-small-k">4.1 Scaling with n (small k)</h2>
+<table>
+<thead>
+<tr class="header">
+<th>n</th>
+<th>Full sort (ms)</th>
+<th>Heap (ms)</th>
+<th>Quickselect (ms)</th>
+<th>Heap speed-up vs sort</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1,000</td>
+<td>0.43</td>
+<td><strong>0.29</strong></td>
+<td>0.32</td>
+<td>1.5×</td>
+</tr>
+<tr class="even">
+<td>10,000</td>
+<td>3.83</td>
+<td><strong>1.11</strong></td>
+<td>3.17</td>
+<td>3.5×</td>
+</tr>
+<tr class="odd">
+<td>100,000</td>
+<td>72.52</td>
+<td><strong>11.18</strong></td>
+<td>41.02</td>
+<td>6.5×</td>
+</tr>
+<tr class="even">
+<td>1,000,000</td>
+<td>1,287.86</td>
+<td><strong>103.83</strong></td>
+<td>143.06</td>
+<td>12.4×</td>
+</tr>
+</tbody>
+</table>
+<p><em>Table 1. Median runtime, uniform scores, k = 10.</em></p>
+<p><img src="../results/figures/fig1_runtime_vs_n.png" style="width:60.0%" /></p>
+<p><strong>Observation.</strong> On the log–log plot (Fig 1) the heap’s line has slope ≈ 1 (each 10× increase in n costs ~10× time: 11.2 → 103.8 ms), while full sort grows faster (72.5 → 1,287.9 ms, ≈ 17.8×), consistent with the extra log n factor. The heap’s advantage therefore <em>widens</em> as n grows.</p>
+<h2 id="how-the-best-choice-changes-with-kn">4.2 How the best choice changes with k/n</h2>
+<table>
+<thead>
+<tr class="header">
+<th>k</th>
+<th>k/n</th>
+<th>Full sort (ms)</th>
+<th>Heap (ms)</th>
+<th>Quickselect (ms)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>0.00001</td>
+<td>76.02</td>
+<td><strong>10.25</strong></td>
+<td>41.11</td>
+</tr>
+<tr class="even">
+<td>100</td>
+<td>0.001</td>
+<td>67.87</td>
+<td><strong>13.50</strong></td>
+<td>45.77</td>
+</tr>
+<tr class="odd">
+<td>1,000</td>
+<td>0.01</td>
+<td>68.08</td>
+<td><strong>28.32</strong></td>
+<td>62.06</td>
+</tr>
+<tr class="even">
+<td>10,000</td>
+<td>0.1</td>
+<td><strong>72.92</strong></td>
+<td>168.77</td>
+<td>74.08</td>
+</tr>
+<tr class="odd">
+<td>50,000</td>
+<td>0.5</td>
+<td><strong>73.12</strong></td>
+<td>521.42</td>
+<td>100.25</td>
+</tr>
+<tr class="even">
+<td>100,000</td>
+<td>1</td>
+<td>77.14</td>
+<td>709.07</td>
+<td><strong>72.95</strong></td>
+</tr>
+</tbody>
+</table>
+<p><em>Table 2. Median runtime at n = 100,000, uniform scores.</em></p>
+<p><img src="../results/figures/fig2_runtime_vs_kn.png" style="width:60.0%" /></p>
+<p><strong>Observation.</strong> Full sort’s time is flat in k (it always sorts everything). The heap is best up to k/n = 0.01, then degrades sharply: at k/n = 0.5 it is 7.1× slower than full sort. The crossover lies between k/n = 0.01 and 0.1 (shaded in Fig 2). At large k, quickselect and full sort are within ~1.4× of each other; at k = n quickselect performs no selection and simply sorts, so the two are equivalent (72.95 vs 77.14 ms is within run-to-run noise).</p>
+<h2 id="theory-vs-operation-counts">4.3 Theory vs operation counts</h2>
+<table>
+<thead>
+<tr class="header">
+<th>k (n = 100,000)</th>
+<th>Full sort</th>
+<th>Heap</th>
+<th>Quickselect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>1,528,789</td>
+<td><strong>99,999</strong></td>
+<td>301,500</td>
+</tr>
+<tr class="even">
+<td>100</td>
+<td>1,528,789</td>
+<td><strong>108,093</strong></td>
+<td>302,704</td>
+</tr>
+<tr class="odd">
+<td>1,000</td>
+<td>1,528,789</td>
+<td><strong>193,751</strong></td>
+<td>386,930</td>
+</tr>
+<tr class="even">
+<td>10,000</td>
+<td>1,528,789</td>
+<td>874,109</td>
+<td><strong>544,678</strong></td>
+</tr>
+<tr class="odd">
+<td>50,000</td>
+<td>1,528,789</td>
+<td>2,444,735</td>
+<td><strong>1,056,896</strong></td>
+</tr>
+<tr class="even">
+<td>100,000</td>
+<td><strong>1,528,789</strong></td>
+<td>3,019,661</td>
+<td>1,528,789</td>
+</tr>
+</tbody>
+</table>
+<p><em>Table 3. Key comparisons (instrumented, uniform scores).</em></p>
+<p><img src="../results/figures/fig3_comparisons_vs_theory.png" style="width:60.0%" /></p>
+<p><strong>Observation vs guarantee.</strong> Comparison counts are independent of interpreter speed, so they are our cleanest evidence. Full sort used 1.53 M comparisons ≈ 0.92 · n log<sub>2</sub> n (Timsort’s guarantee is O(n log n)). Quickselect selection used ≈ 3n comparisons for small k, consistent with the expected-linear guarantee. The heap’s <em>worst-case</em> guarantee is O(n log k), but on random input it is far better: at k = 100 it made only 108,093 comparisons (1.08n), versus n log<sub>2</sub> k ≈ 664,000. This matches the expected-case model n + 2k ln(n/k) log<sub>2</sub> k (dotted line, Fig 3): only items that are a new “top-k record” enter the heap, and there are about k ln(n/k) of them. <strong>The O(n log k) bound is a guarantee, not a prediction</strong> — the observed behaviour depends on input order (§5).</p>
+<h2 id="memory">4.4 Memory</h2>
+<table>
+<thead>
+<tr class="header">
+<th>k (n = 100,000)</th>
+<th>Full sort</th>
+<th>Heap</th>
+<th>Quickselect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>10</td>
+<td>10,937.4 KiB</td>
+<td><strong>0.5 KiB</strong></td>
+<td>785.5 KiB</td>
+</tr>
+<tr class="even">
+<td>1,000</td>
+<td>10,937.4 KiB</td>
+<td><strong>15.9 KiB</strong></td>
+<td>891.3 KiB</td>
+</tr>
+<tr class="odd">
+<td>100,000</td>
+<td>10,937.4 KiB</td>
+<td><strong>1,562.8 KiB</strong></td>
+<td>11,718.7 KiB</td>
+</tr>
+</tbody>
+</table>
+<p><em>Table 4. Peak auxiliary memory (tracemalloc).</em></p>
+<p><img src="../results/figures/fig5_memory.png" style="width:60.0%" /></p>
+<p>The heap’s memory follows O(k): about 16 bytes per item (an 8-byte reference plus list growth slack). Full sort allocates a new list and n key tuples (≈ 11 MB); quickselect allocates an O(n) copy of the reference list (≈ 0.8 MB). These are <em>Python allocation</em> figures: the product records themselves are shared and never copied by any method.</p>
+<h2 id="input-order-and-the-adversarial-cases">4.5 Input order and the adversarial cases</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Input order (n = 100,000, k = 100)</th>
+<th>Full sort (ms)</th>
+<th>Heap (ms)</th>
+<th>Quickselect (ms)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>uniform</td>
+<td>72.78</td>
+<td><strong>15.24</strong></td>
+<td>55.13</td>
+</tr>
+<tr class="even">
+<td>heavy duplicates</td>
+<td>103.05</td>
+<td><strong>15.80</strong></td>
+<td>53.67</td>
+</tr>
+<tr class="odd">
+<td>descending (already best-first)</td>
+<td>33.32</td>
+<td><strong>24.72</strong></td>
+<td>38.58</td>
+</tr>
+<tr class="even">
+<td>ascending (worst-first)</td>
+<td><strong>36.51</strong></td>
+<td>245.62</td>
+<td>65.28</td>
+</tr>
+</tbody>
+</table>
+<p><em>Table 5. Effect of input order.</em></p>
+<p><img src="../results/figures/fig4_adversarial_quickselect.png" style="width:64.0%" /></p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>n (descending input, k = 10)</th>
+<th>Naive pivot, no safeguard</th>
+<th>Naive + introselect</th>
+<th>Random + introselect</th>
+<th>Heap</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1,000</td>
+<td>499,473 cmp / 63.0 ms</td>
+<td>18,851 / 2.4</td>
+<td>2,458 / 0.3</td>
+<td>1,031 / 0.1</td>
+</tr>
+<tr class="even">
+<td>2,000</td>
+<td>1,998,973 / 247.3</td>
+<td>41,810 / 5.4</td>
+<td>3,623 / 0.4</td>
+<td>2,031 / 0.2</td>
+</tr>
+<tr class="odd">
+<td>4,000</td>
+<td>7,997,973 / 1,031.9</td>
+<td>91,765 / 11.3</td>
+<td>7,231 / 0.7</td>
+<td>4,031 / 0.4</td>
+</tr>
+<tr class="even">
+<td>8,000</td>
+<td>31,995,973 / 4,514.2</td>
+<td>199,716 / 26.9</td>
+<td>14,499 / 1.5</td>
+<td>8,031 / 0.8</td>
+</tr>
+</tbody>
+</table>
+<p><em>Table 6. Quickselect on already-ranked input.</em></p>
+<div style="page-break-before:always">
+
+</div>
+<h1 id="interpretation-and-surprising-results">5. Interpretation and surprising results</h1>
+<p><strong>1. Full sort is faster than expected, and heavy duplicates slow it down.</strong> Python’s <code>sorted</code> is Timsort written in C, while our heap and quickselect run as interpreted Python. So at equal comparison counts, full sort wins on time (k = n: same 1.53 M comparisons as quickselect, similar time). Timsort is also <em>adaptive</em>: on already-ordered input (Table 5) it fell from 72.8 ms to ~35 ms by detecting runs. With heavy duplicates it became <em>slower</em> (103 ms) because ties are resolved by the second key field, a slower tuple comparison. This is an implementation effect, not an asymptotic one — the comparison counts (Table 3) show the algorithmic gap more fairly than wall-clock time.</p>
+<p><strong>2. Quickselect never beat the heap for small k, despite the same O(n) expected bound.</strong> Its constant is larger (~3n comparisons plus swaps vs ~1n comparisons and almost no data movement for the heap), and it must copy the input.</p>
+<p><strong>3. The preferred approach can perform poorly: the heap on worst-first input.</strong> When products arrive in ascending order, <em>every</em> item beats the root, so the heap does a full O(log k) sift for each of the n items. At k = 100 the comparisons rose from 108,093 to 1,246,851 (11.5×) and runtime from 15.2 to 245.6 ms — slower than full sort. <strong>Safeguard (measured):</strong> shuffling a copy of the input first (O(n)) restores the random-order behaviour: 108,275 comparisons, 49.8 ms. The shuffle costs ~38 ms of fixed overhead in Python, so it is only worth applying when the source order may be adversarial (Table G in <code>results/results_table.md</code>).</p>
+<p><strong>4. Naive-pivot quickselect is quadratic on pre-ranked input.</strong> Search back-ends often return results already roughly ranked — exactly the descending case. Each doubling of n multiplied comparisons by 4.0 (Table 6), matching n²/2 (Fig 4): 32 million comparisons and 4.5 s for only 8,000 items. Introselect’s depth limit reduced this 160×, and a random pivot made it fast again. Quickselect must never be deployed without randomisation or a depth-limit safeguard.</p>
+<p><strong>5. Stable ordering.</strong> Because ties are broken by product id, all methods return identical output even on heavy-duplicate data (verified by the oracle on all 106 configurations). If the store instead required <em>input-order</em> stability (earlier item wins ties), the heap and quickselect would need the original index added to the key; plain quickselect is not stable on its own.</p>
+<h1 id="recommendation">6. Recommendation</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Workload</th>
+<th>Recommended method</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>k/n ≤ 0.01 (page of results, “top 10 of 1M”)</td>
+<td><strong>Size-k min-heap</strong> — fastest, O(k) memory, works on streams</td>
+</tr>
+<tr class="even">
+<td>0.01 &lt; k/n &lt; 0.1</td>
+<td>Measure on real data; heap and sort are close</td>
+</tr>
+<tr class="odd">
+<td>k/n ≥ 0.1</td>
+<td>Full sort (C-implemented, adaptive) or safeguarded quickselect + sort</td>
+</tr>
+<tr class="even">
+<td>Input may arrive worst-first</td>
+<td>Heap with a pre-shuffle, or full sort</td>
+</tr>
+<tr class="odd">
+<td>Quickselect in any setting</td>
+<td>Random pivot + introselect fallback, never a fixed pivot</td>
+</tr>
+</tbody>
+</table>
+<p>For the online store, where k is a page size and n is the full result set, the size-k min-heap is the recommended primary method, with a threshold switch to full sort when k/n exceeds about 0.05.</p>
+<h1 id="limitations">7. Limitations</h1>
+<ul>
+<li><strong>Single machine, single interpreter.</strong> Results are from one sandboxed 1-CPU VM with CPython; absolute times will differ elsewhere. The <em>ratios</em> and comparison counts are more transferable than the milliseconds.</li>
+<li><strong>Interpreter overhead favours the built-in sort</strong>, so the measured crossover k/n is lower than it would be if all three were compiled.</li>
+<li><strong>Synthetic data.</strong> Real score distributions (long-tailed, many near-ties, partially pre-sorted) may shift the results, especially the heap’s expected-case behaviour, which depends on input order.</li>
+<li><strong>In-memory, single-threaded, one score field.</strong> No sharding, no multi-key ranking, no concurrent updates.</li>
+<li><strong>Memory</strong> is measured as Python allocations, not total process RSS.</li>
+</ul>
+<h1 id="follow-up-experiment">8. Follow-up experiment</h1>
+<p>Re-run the k/n sweep (1) with all three methods compiled (C++ <code>std::partial_sort</code>, <code>std::nth_element</code> and a hand-written heap) to separate algorithmic cost from interpreter overhead and locate the “true” crossover, and (2) on a sample of real query result sets with their natural arrival order, to measure how often the heap’s worst-first case occurs in practice and whether the pre-shuffle safeguard is needed. A further extension is distributed top-k: each shard computes a local top-k with a heap, and a final k-way merge combines them.</p>
+<h1 id="conclusion">9. Conclusion</h1>
+<p>Theory predicted that a size-k heap (O(n log k)) and quickselect (expected O(n + k log k)) beat full sorting (O(n log n)) when k ≪ n. The experiments confirm this for the heap, by up to 12.4× in time and four orders of magnitude in memory, and show where the prediction stops holding: for k/n above roughly 0.01–0.1, for worst-first input order, and for quickselect without a safeguard. All conclusions are bounded by the limitations in §7.</p>
+</body>
+</html>

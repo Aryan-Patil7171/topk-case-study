@@ -1,0 +1,28 @@
+{
+ "name": "HW5_k_equals_n_strings",
+ "k": 4,
+ "products": [
+  [
+   "sku-b",
+   7.0
+  ],
+  [
+   "sku-a",
+   7.0
+  ],
+  [
+   "sku-d",
+   9.5
+  ],
+  [
+   "sku-c",
+   1.0
+  ]
+ ],
+ "expected_ids": [
+  "sku-d",
+  "sku-a",
+  "sku-b",
+  "sku-c"
+ ]
+}

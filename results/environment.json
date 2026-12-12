@@ -1,0 +1,14 @@
+{
+  "timestamp_utc": "2026-12-12T05:49:56+00:00",
+  "python": "3.13.5",
+  "implementation": "CPython",
+  "os": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "logical_cpus": 10,
+  "cpu_model": "arm",
+  "ram_gb": 16.0,
+  "matplotlib": "3.10.0",
+  "pandas": "2.2.3",
+  "hypothesis": "6.173.2",
+  "pytest": "8.3.4"
+}

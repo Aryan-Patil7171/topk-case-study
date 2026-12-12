@@ -1,0 +1,17 @@
+{
+ "name": "two_equal_k1",
+ "k": 1,
+ "products": [
+  [
+   2,
+   1.0
+  ],
+  [
+   1,
+   1.0
+  ]
+ ],
+ "expected_ids": [
+  1
+ ]
+}

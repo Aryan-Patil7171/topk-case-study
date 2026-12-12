@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Top-K Product Search Results — Algorithm Design Document</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    span.underline{text-decoration: underline;}
+    div.column{display: inline-block; vertical-align: top; width: 50%;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    ul.task-list{list-style: none;}
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+  <!--[if lt IE 9]>
+    <script src="//cdnjs.cloudflare.com/ajax/libs/html5shiv/3.7.3/html5shiv-printshiv.min.js"></script>
+  <![endif]-->
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Top-K Product Search Results — Algorithm Design Document</h1>
+<p class="subtitle">DSA 2 Case Study · Topic: Heaps, selection algorithms</p>
+</header>
+<h1 id="problem-definition">1. Problem definition</h1>
+<p>An online store receives a large result set of n products for a query and must return the k highest-ranked products. When k is small relative to n, fully sorting all n products does unnecessary work: we only need the <em>top k, in order</em>, not the order of the remaining n − k items.</p>
+<p><strong>Computational problem (Top-K selection).</strong> Given a sequence P = (p<sub>1</sub>, …, p<sub>n</sub>) of products and an integer k ≥ 0, return the min(k, n) best products of P, listed best-first, under a fixed total order called the <em>ranking rule</em>.</p>
+<h1 id="input-output-specification">2. Input / output specification</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Specification</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Product</td>
+<td>Record <code>(product_id, score)</code>. <code>product_id</code> is a unique <code>int</code> or <code>str</code> (one type per input); <code>score</code> is a finite <code>int</code> or <code>float</code>.</td>
+</tr>
+<tr class="even">
+<td>Input</td>
+<td>A list/tuple of n ≥ 0 products and an integer k ≥ 0.</td>
+</tr>
+<tr class="odd">
+<td>Output</td>
+<td>A new list of exactly min(k, n) products in best-first order. The caller’s list is never modified.</td>
+</tr>
+<tr class="even">
+<td>Ranking rule</td>
+<td>a ranks better than b ⇔ a.score &gt; b.score, <strong>or</strong> a.score = b.score and a.product_id &lt; b.product_id.</td>
+</tr>
+<tr class="odd">
+<td>k &gt; n</td>
+<td>Allowed: all n products are returned, fully ranked (a documented design choice, matching how a search page behaves when fewer results exist than the page size).</td>
+</tr>
+<tr class="even">
+<td>Invalid input</td>
+<td><code>k &lt; 0</code> → <code>ValueError</code>; non-integer or boolean k → <code>TypeError</code>; NaN or ±∞ score → <code>ValueError</code>; non-numeric score, invalid/mixed-type id, or a non-Product item → <code>TypeError</code>; duplicate id → <code>ValueError</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why a tie-break?</strong> Real scores are often repeated (ratings, rounded relevance). Without a tie-break, “the top k” is not uniquely defined when ties straddle the k-th position, and different algorithms (or two runs of a randomised algorithm) could return different products. Breaking ties by <code>product_id</code> turns the ranking into a <em>strict total order</em>, so every algorithm returns the identical, deterministic answer. This is what “stable ordering” means in this design: it does not depend on input position, so it stays consistent across pagination, caching and A/B comparisons.</p>
+<p><strong>Assumptions.</strong> Data fits in memory; ids are unique; comparing two products costs O(1); single-threaded execution. <strong>Constraints.</strong> The answer must equal the first min(k, n) items of a full sort under the ranking rule; work should be sub-n log n when k ≪ n.</p>
+<h1 id="correctness-invariants-and-validation-rules">3. Correctness invariants and validation rules</h1>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>ID</th>
+<th>Invariant / rule</th>
+<th>Where enforced</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>I1</td>
+<td>Output length = min(k, n).</td>
+<td><code>validate.check_invariants</code></td>
+</tr>
+<tr class="even">
+<td>I2</td>
+<td>Output is strictly best-first (each item ranks better than the next).</td>
+<td><code>check_invariants</code></td>
+</tr>
+<tr class="odd">
+<td>I3</td>
+<td>Every output item comes from the input; no duplicates.</td>
+<td><code>check_invariants</code></td>
+</tr>
+<tr class="even">
+<td>I4</td>
+<td>No excluded input item ranks better than the last output item.</td>
+<td><code>check_invariants</code></td>
+</tr>
+<tr class="odd">
+<td>I5</td>
+<td>Heap order: every parent ranks no better than its children, so the root is the <em>worst</em> stored item.</td>
+<td><code>MinHeap.is_valid</code>, <code>test_heap.py</code></td>
+</tr>
+<tr class="even">
+<td>I6</td>
+<td>After partitioning around pivot at index p: a[lo..p−1] all rank better than a[p], a[p+1..hi] all rank worse.</td>
+<td><code>_partition</code> post-condition, oracle tests</td>
+</tr>
+<tr class="odd">
+<td>V</td>
+<td>Input validation rules of §2 (k type/range, finite numeric scores, unique same-type ids).</td>
+<td><code>model.validate_input</code></td>
+</tr>
+</tbody>
+</table>
+<p>I1–I4 together are a complete specification: any output satisfying them <em>is</em> the correct top-k list. The checker uses only the ranking rule, never the algorithms, so it is an independent validator.</p>
+<div style="page-break-before:always">
+
+</div>
+<h1 id="pseudocode">4. Pseudocode</h1>
+<pre class="text"><code>RANK_BETTER(a, b):
+    if a.score ≠ b.score: return a.score &gt; b.score
+    return a.id &lt; b.id
+
+-------- A. Baseline: full sort ------------------------------------------
+TOPK_FULL_SORT(P, k):
+    VALIDATE(P, k);  k ← min(k, |P|);  if k = 0: return []
+    S ← SORT(copy of P) best-first by RANK_BETTER        // Timsort
+    return S[0 .. k−1]
+
+-------- B. Primary: size-k min-heap --------------------------------------
+TOPK_HEAP(P, k):
+    VALIDATE(P, k);  k ← min(k, |P|);  if k = 0: return []
+    H ← HEAPIFY(P[0 .. k−1])          // bottom-up, root = worst of the k
+    for i ← k to n−1:                 // invariant: H = best k of P[0..i−1]
+        if RANK_BETTER(P[i], H.root):
+            H.REPLACE_ROOT(P[i])      // root ← P[i]; SIFT_DOWN(0)
+    R ← []
+    while H not empty: R.append(H.POP())     // worst-first
+    return REVERSE(R)                         // best-first
+
+SIFT_DOWN(H, i):
+    loop:
+        c ← 2i+1;  if c ≥ |H|: stop
+        if c+1 &lt; |H| and WORSE(H[c+1], H[c]): c ← c+1   // pick worse child
+        if WORSE(H[c], H[i]): swap H[c], H[i]; i ← c else stop
+
+-------- C. Alternative: quickselect + sort the k selected ----------------
+TOPK_QUICKSELECT(P, k, pivot_rule, safeguard):
+    VALIDATE(P, k);  k ← min(k, |P|);  if k = 0: return []
+    A ← copy of P;  lo ← 0;  hi ← n−1;  target ← k−1
+    limit ← 2·⌊log2 n⌋;  depth ← 0
+    if k &lt; n:
+      while lo &lt; hi:
+        if safeguard and depth ≥ limit:            // introselect fallback
+            put best (target−lo+1) of A[lo..hi] first using TOPK_HEAP; break
+        p ← PARTITION(A, lo, hi, CHOOSE_PIVOT(A, lo, hi, pivot_rule))
+        depth ← depth + 1
+        if p = target: break
+        else if p &gt; target: hi ← p−1
+        else: lo ← p+1
+    return SORT(A[0 .. k−1]) best-first
+
+PARTITION(A, lo, hi, q):                     // Lomuto, best-first
+    swap A[q], A[hi];  pivot ← A[hi];  s ← lo
+    for j ← lo to hi−1:
+        if RANK_BETTER(A[j], pivot): swap A[s], A[j]; s ← s+1
+    swap A[s], A[hi];  return s</code></pre>
+<p>Pivot rules: <code>naive</code> (last element; used only to demonstrate the worst case), <code>random</code> (seeded RNG, default), <code>median3</code> (median of first, middle, last).</p>
+<h1 id="correctness-reasoning">5. Correctness reasoning</h1>
+<p><strong>Full sort.</strong> Sorting by a strict total order yields the unique best-first permutation; its first min(k, n) items satisfy I1–I4 by definition.</p>
+<p><strong>Heap — loop invariant.</strong> <em>Before iteration i, H contains exactly the k best items of P[0..i−1], and its root is the worst of them (I5).</em> Initialisation: after HEAPIFY, H holds P[0..k−1], which are trivially the k best of themselves. Maintenance: let r be the root. If P[i] does not rank better than r, then P[i] is worse than all k items in H (r is the worst of them), so the best k of P[0..i] are unchanged. If P[i] ranks better than r, the best k of P[0..i] are H − {r} + {P[i]}: r is now beaten by k items. REPLACE_ROOT followed by SIFT_DOWN restores I5. Termination: at i = n, H holds the k best of P. Popping repeatedly returns them worst-first (each POP removes the current root, the worst), so reversing gives the best-first order (I2). Because the order is total, the answer is unique — it does not matter which equal-score item was seen first.</p>
+<p><strong>Quickselect.</strong> By I6, after each partition the pivot sits at its final sorted position p, with only better items to its left. If p = target, A[0..k−1] are exactly the k best. If p &gt; target, all k best lie in A[lo..p−1] (everything left of lo has already been fixed as better), so recursing left is sound; symmetrically for p &lt; target. The search range strictly shrinks each step, so the loop terminates. The introselect fallback calls the (already-proven) heap method on the remaining range. Finally only those k items are sorted.</p>
+<p><strong>Validation in practice.</strong> All algorithms are checked against (i) hand-worked expected outputs, (ii) an independent oracle (<code>heapq.nlargest</code>, standard library) on 600 random inputs per algorithm, and (iii) the I1–I4 checker; see <code>tests/</code>.</p>
+<h1 id="complexity-analysis">6. Complexity analysis</h1>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Time (best / expected / worst)</th>
+<th>Auxiliary space</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Full sort</td>
+<td>O(n) on pre-sorted runs / O(n log n) / O(n log n)</td>
+<td>O(n)</td>
+<td>Timsort is adaptive; Python’s key-based sort also stores n key tuples.</td>
+</tr>
+<tr class="even">
+<td>Size-k heap</td>
+<td>O(n + k log k) / O(n + k log k · log(n/k)) on random order / O(n log k)</td>
+<td>O(k)</td>
+<td>Root check is 1 comparison per item; only “record-breaking” items cause an O(log k) sift.</td>
+</tr>
+<tr class="odd">
+<td>Quickselect + sort k (random pivot)</td>
+<td>O(n + k log k) / O(n + k log k) / O(n²) without safeguard</td>
+<td>O(n) copy (in-place on the copy)</td>
+<td>Expected ≈ 2n–3.4n comparisons for selection.</td>
+</tr>
+<tr class="even">
+<td>Quickselect + introselect safeguard</td>
+<td>— / O(n + k log k) / O(n log n)</td>
+<td>O(n)</td>
+<td>Depth limit 2⌊log₂ n⌋ then heap fallback.</td>
+</tr>
+</tbody>
+</table>
+<p>Heap expected-case derivation: on a uniformly random order, item i (i &gt; k) enters the heap only if it is among the k best of the first i items, probability k/i. The expected number of replacements is Σ k/i ≈ k ln(n/k), each costing O(log k), plus n − k root comparisons. This is why the measured heap count is far below n log k (report, Fig 3).</p>
+<p>Worst cases: the heap reaches O(n log k) when the input arrives <em>worst-first</em> (ascending), because every item beats the root. Naive-pivot quickselect is O(n²) when the input is already <em>best-first</em> (descending), because each partition removes only one element.</p>
+<h1 id="data-structure-justification">7. Data-structure justification</h1>
+<ul>
+<li><strong>Array-based binary heap.</strong> The tree is implicit (children of i are 2i+1, 2i+2), so no pointers are stored, memory is one contiguous list, and root access is O(1). Heapify of the first k items costs O(k) (Floyd’s bottom-up method) rather than O(k log k).</li>
+<li><strong>Min-heap of size k, not a max-heap of size n.</strong> A max-heap of all n items needs O(n) memory and O(n + k log n) time; the size-k min-heap keeps only the current candidates and exposes exactly the item we need to compare against and evict — the k-th best so far. It also works on <em>streaming</em> input where n is unknown in advance.</li>
+<li><strong>Quickselect on an array copy.</strong> Partitioning needs random access and in-place swaps, so a Python list is the natural representation. Copying protects the caller’s data.</li>
+<li><strong>Records as immutable <code>NamedTuple</code>s.</strong> Lightweight, hashable (used by the validator), and moving a record is moving one reference.</li>
+</ul>
+<h1 id="hand-worked-examples">8. Hand-worked examples</h1>
+<p><strong>HW1 (heap, k = 3).</strong> Input in order: (1, 4.2), (2, 3.9), (3, 4.8), (4, 2.5), (5, 4.5), (6, 3.1), (7, 4.9), (8, 1.0).</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Step</th>
+<th>Item</th>
+<th>Compare with root</th>
+<th>Action</th>
+<th>Heap after (root first)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>0</td>
+<td>1, 2, 3</td>
+<td>—</td>
+<td>heapify</td>
+<td>[2:3.9, 1:4.2, 3:4.8]</td>
+</tr>
+<tr class="even">
+<td>1</td>
+<td>4 : 2.5</td>
+<td>2.5 &lt; 3.9</td>
+<td>discard</td>
+<td>unchanged</td>
+</tr>
+<tr class="odd">
+<td>2</td>
+<td>5 : 4.5</td>
+<td>4.5 &gt; 3.9</td>
+<td>replace root, sift down (swap with 1)</td>
+<td>[1:4.2, 5:4.5, 3:4.8]</td>
+</tr>
+<tr class="even">
+<td>3</td>
+<td>6 : 3.1</td>
+<td>3.1 &lt; 4.2</td>
+<td>discard</td>
+<td>unchanged</td>
+</tr>
+<tr class="odd">
+<td>4</td>
+<td>7 : 4.9</td>
+<td>4.9 &gt; 4.2</td>
+<td>replace root, sift down (swap with 5)</td>
+<td>[5:4.5, 7:4.9, 3:4.8]</td>
+</tr>
+<tr class="even">
+<td>5</td>
+<td>8 : 1.0</td>
+<td>1.0 &lt; 4.5</td>
+<td>discard</td>
+<td>unchanged</td>
+</tr>
+</tbody>
+</table>
+<p>Pop worst-first: 5, 3, 7 → reverse → <strong>[7, 3, 5]</strong>.</p>
+<p><strong>HW1 (quickselect, naive pivot, k = 3).</strong> With id 5 (4.5) as the last element, one Lomuto pass moves the items better than 4.5 (ids 3 and 7) to the front and places the pivot at p = 2 = k − 1, so the loop stops after one partition: A[0..2] = {3, 7, 5}; sorting gives <strong>[7, 3, 5]</strong> (Fig 6 in the report shows this pass).</p>
+<p><strong>HW2 (ties at the boundary, k = 3).</strong> Scores: 10:5, 11:3, 12:5, 13:4, 14:5, 15:3, 16:4, 17:2, 18:5. Four products tie at 5 for three places; the tie-break keeps the three smallest ids → <strong>[10, 12, 14]</strong>; product 18 is excluded even though its score equals the 3rd item’s.</p>
+<p><strong>HW3 (all equal, k = 2).</strong> Ids 5, 3, 9, 1, 7 all score 2.0 → ranking is purely by id → <strong>[1, 3]</strong>.</p>
+<p><strong>HW4 (negatives, k &gt; n).</strong> (1, −1.5), (2, 0.0), (3, −0.5), k = 5 → all three, <strong>[2, 3, 1]</strong>.</p>
+<p><strong>HW5 (string ids, k = n).</strong> sku-b:7, sku-a:7, sku-d:9.5, sku-c:1 → <strong>[sku-d, sku-a, sku-b, sku-c]</strong>.</p>
+<p>These expected outputs were computed by hand above and stored in <code>data/small/</code>; the tests check every algorithm against them.</p>
+<h1 id="expected-behaviour-for-edge-and-invalid-cases">9. Expected behaviour for edge and invalid cases</h1>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Case</th>
+<th>Expected behaviour</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>k = 0</td>
+<td><code>[]</code></td>
+<td><code>test_k_zero_returns_empty</code></td>
+</tr>
+<tr class="even">
+<td>k = 1</td>
+<td>single best item (tie → smallest id)</td>
+<td><code>test_k_one_returns_single_best</code></td>
+</tr>
+<tr class="odd">
+<td>k = n</td>
+<td>all n items, fully ranked</td>
+<td><code>test_k_equals_n_returns_full_ranking</code></td>
+</tr>
+<tr class="even">
+<td>k &gt; n</td>
+<td>all n items</td>
+<td><code>test_k_greater_than_n_returns_all</code></td>
+</tr>
+<tr class="odd">
+<td>n = 0 / n = 1</td>
+<td><code>[]</code> / that item</td>
+<td><code>test_empty_input</code>, <code>test_minimal_input</code></td>
+</tr>
+<tr class="even">
+<td>All scores tied</td>
+<td>ids ascending</td>
+<td><code>test_all_tied_orders_by_id</code></td>
+</tr>
+<tr class="odd">
+<td>Ties straddle position k</td>
+<td>tie-break decides membership</td>
+<td><code>test_ties_straddling_kth_boundary</code>, HW2</td>
+</tr>
+<tr class="even">
+<td>Heavy duplicates</td>
+<td>deterministic, passes I1–I4</td>
+<td><code>test_heavy_duplicates_deterministic</code></td>
+</tr>
+<tr class="odd">
+<td>±1e308, −0.0 vs 0.0, subnormal</td>
+<td>numeric order; 0.0 = −0.0 tie → id</td>
+<td><code>test_extreme_values</code></td>
+</tr>
+<tr class="even">
+<td>k = −1, 2.5, “3”, True, None</td>
+<td><code>ValueError</code> / <code>TypeError</code></td>
+<td><code>test_invalid_k_rejected</code></td>
+</tr>
+<tr class="odd">
+<td>NaN, ∞, non-numeric score, duplicate id, mixed id types, wrong record type</td>
+<td><code>ValueError</code> / <code>TypeError</code></td>
+<td><code>test_invalid_products_rejected</code></td>
+</tr>
+<tr class="even">
+<td>Input list after the call</td>
+<td>unchanged</td>
+<td><code>test_input_not_mutated</code></td>
+</tr>
+<tr class="odd">
+<td>Adversarial orders (ascending, descending, duplicates)</td>
+<td>correct; naive pivot quadratic, safeguard bounded</td>
+<td><code>test_adversarial_orders_correct</code>, <code>test_naive_pivot_quadratic_on_presorted_but_safeguard_is_not</code></td>
+</tr>
+</tbody>
+</table>
+</body>
+</html>
